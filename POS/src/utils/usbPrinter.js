@@ -9,6 +9,7 @@
 
 import { buildReceiptData, buildShiftClosingData } from "@/utils/bluetoothPrinter"
 import { call } from "frappe-ui"
+import { buildParkingSlipData, getParkingItems, isOnlyParking } from "@/utils/parking"
 
 const STORAGE_KEY_RECEIPT = "pos_usb_printer_receipt"
 const STORAGE_KEY_LABEL = "pos_usb_printer_label"
@@ -236,9 +237,17 @@ export async function printReceiptUSB(invoiceData) {
 		} catch { /* non-fatal */ }
 	}
 
-	const data = buildReceiptData(invoiceData, totalLoyaltyPoints, getReceiptCols(), true)
-	console.log(`[USB] receipt data ${data.length} bytes, cols=${getReceiptCols()}`)
-	await _transfer(_receipt, data)
+	// A sale with parking items also gets a parking slip, as its own print
+	// job; a sale of only parking gets just the slip (and the drawer kick).
+	const onlyParking = isOnlyParking(invoiceData)
+	if (!onlyParking) {
+		const data = buildReceiptData(invoiceData, totalLoyaltyPoints, getReceiptCols(), true)
+		console.log(`[USB] receipt data ${data.length} bytes, cols=${getReceiptCols()}`)
+		await _transfer(_receipt, data)
+	}
+	if (getParkingItems(invoiceData).length) {
+		await _transfer(_receipt, buildParkingSlipData(invoiceData, getReceiptCols(), onlyParking))
+	}
 }
 
 export async function printShiftClosingUSB(closingData) {

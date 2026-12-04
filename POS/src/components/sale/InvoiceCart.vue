@@ -1163,6 +1163,7 @@ const log = logger.create("InvoiceCart")
 import { createResource } from "frappe-ui"
 import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from "vue"
 import EditItemDialog from "./EditItemDialog.vue"
+import { isParkingItem } from "@/utils/parking"
 
 /**
  * ============================================================================
@@ -1281,6 +1282,19 @@ const previousCustomer = ref(null) // Store previous customer for restore on blu
 
 // Edit item dialog state
 const showEditDialog = ref(false) // Controls edit dialog visibility
+
+// A parking item just added to the cart opens its edit dialog straight away,
+// on the parking card number field, so the cashier types the card in as part
+// of ringing it up. Later clicks on that cart line open the same dialog.
+watch(
+	() => props.items.filter(isParkingItem).map((i) => i.item_code),
+	(codes, prevCodes = []) => {
+		const addedCode = codes.find((c) => !prevCodes.includes(c))
+		if (!addedCode || showEditDialog.value) return
+		const item = props.items.find((i) => i.item_code === addedCode)
+		if (item && !item.parking_card_no) openEditDialog(item)
+	},
+)
 const selectedItem = ref(null) // Item being edited
 
 // UOM dropdown state - tracks which item's UOM dropdown is open (by item_code)

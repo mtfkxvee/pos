@@ -2,6 +2,7 @@
 // Supports common Chinese 58mm BLE printers (iWare, etc.)
 import { getCachedCompanyAddress } from "@/utils/offline/cache"
 import { call } from "frappe-ui"
+import { buildParkingSlipData, getParkingItems, isOnlyParking } from "@/utils/parking"
 
 const STORAGE_KEY = "pos_bt_printer_name"
 
@@ -165,8 +166,17 @@ export async function printReceiptBT(invoiceData, cols = COLS) {
 		} catch { /* non-fatal */ }
 	}
 
-	const data = buildReceiptData(invoiceData, totalLoyaltyPoints, cols)
-	await _writeChunked(char, data)
+	// A sale with parking items also gets a parking slip, as its own print
+	// job; a sale of only parking gets just the slip.
+	if (!isOnlyParking(invoiceData)) {
+		const data = buildReceiptData(invoiceData, totalLoyaltyPoints, cols)
+		await _writeChunked(char, data)
+	}
+	if (getParkingItems(invoiceData).length) {
+		// Let the printer finish cutting the receipt before the slip arrives.
+		await new Promise((r) => setTimeout(r, 300))
+		await _writeChunked(char, buildParkingSlipData(invoiceData, cols))
+	}
 }
 
 const COLS = 32 // chars per line for 58mm standard font (default)

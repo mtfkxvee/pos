@@ -5,6 +5,7 @@ import { getCachedCompanyAddress } from "@/utils/offline/cache"
 import { getBTPrinterName, printReceiptBT } from "@/utils/bluetoothPrinter"
 import { getUSBReceiptPrinterName, printReceiptUSB, printShiftClosingUSB, getReceiptCols } from "@/utils/usbPrinter"
 import { usePOSSettingsStore } from "@/stores/posSettings"
+import { getParkingItems, isOnlyParking, printParkingSlipWindow } from "@/utils/parking"
 
 const log = logger.create("PrintInvoice")
 
@@ -41,6 +42,15 @@ export async function printInvoice(
 		} catch (err) {
 			log.warn("BLE receipt print failed, falling back to window.open:", err)
 		}
+	}
+
+	// Parking: a sale of only parking prints just the parking slip; a mixed
+	// sale prints the slip in its own window after the receipt (its own job).
+	// Not for a Delivery Note print of the same invoice.
+	const withParking = !String(printFormat || "").includes("Delivery Note")
+	if (withParking && isOnlyParking(invoiceData)) {
+		printParkingSlipWindow(invoiceData, paperSize || "58mm")
+		return true
 	}
 
 	let format = printFormat
@@ -128,6 +138,13 @@ export async function printInvoice(
 			setTimeout(inject, 2000)
 		})
 
+		if (withParking && getParkingItems(invoiceData).length) {
+			try {
+				printParkingSlipWindow(invoiceData, paperSize || "58mm")
+			} catch (e) {
+				log.warn("Could not print parking slip:", e)
+			}
+		}
 		return true
 	} catch (error) {
 		log.error("Error printing with Frappe print format:", error)
@@ -166,6 +183,13 @@ export async function printInvoiceCustom(invoiceData, printFormat = "58 PRINTER"
 	const paperWidth = is80mm ? "80mm" : "58mm"
 	const windowWidth = is80mm ? "350" : "220"
 	const addr = getCachedCompanyAddress()
+
+	// Parking: only parking → just the parking slip; mixed → the slip in its
+	// own window after the receipt (its own print job).
+	if (isOnlyParking(invoiceData)) {
+		printParkingSlipWindow(invoiceData, paperWidth)
+		return
+	}
 
 	const fmtDate = (d) => {
 		const dd = String(d.getDate()).padStart(2, '0')
@@ -312,6 +336,14 @@ ${invoiceData.terms ? `<p style="font-size:7px;">${invoiceData.terms}</p>` : ""}
 
 	printWindow.document.write(printContent)
 	printWindow.document.close()
+
+	if (getParkingItems(invoiceData).length) {
+		try {
+			printParkingSlipWindow(invoiceData, paperWidth)
+		} catch (e) {
+			log.warn("Could not print parking slip:", e)
+		}
+	}
 }
 
 /**
