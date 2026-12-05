@@ -3,6 +3,7 @@
 import { getCachedCompanyAddress } from "@/utils/offline/cache"
 import { call } from "frappe-ui"
 import { buildParkingSlipData, getParkingItems, isOnlyParking } from "@/utils/parking"
+import { receiptTotals } from "@/utils/receiptTotals"
 
 const STORAGE_KEY = "pos_bt_printer_name"
 
@@ -436,15 +437,17 @@ export function buildReceiptData(inv, totalLoyaltyPoints = null, cols = COLS, op
 	line(`Pel: ${customerName}`)
 	sep()
 
-	// ── Items ──
-	for (const item of (inv.items || [])) {
-		const qty = item.qty ?? item.quantity ?? 0
-		const rate = item.rate || 0
-		const amount = item.amount ?? qty * rate
-		const displayQty = qty % 1 === 0 ? Math.floor(qty) : qty
-		wrapLine(item.item_name || item.item_code || "")
-		line(row(`  ${displayQty} x ${_num(rate)}`, _num(amount)))
-		if (item.discount_amount > 0) line(row("  Diskon", `-${_num(item.discount_amount)}`))
+	// ── Items ── (figures from receiptTotals, shared with the HTML receipt)
+	const t = receiptTotals(inv)
+	for (const item of t.items) {
+		const displayQty = item.qty % 1 === 0 ? Math.floor(item.qty) : item.qty
+		wrapLine(item.name)
+		if (item.free) {
+			line(row(`  ${displayQty} x GRATIS`, "0"))
+		} else {
+			line(row(`  ${displayQty} x ${_num(item.rate)}`, _num(item.gross)))
+			if (item.discount > 0) line(row("  Diskon", `-${_num(item.discount)}`))
+		}
 		if (item.serial_no) {
 			const sn = String(item.serial_no).replace(/\n/g, ", ")
 			line(`S/N: ${sn}`.substring(0, cols))
@@ -452,23 +455,14 @@ export function buildReceiptData(inv, totalLoyaltyPoints = null, cols = COLS, op
 	}
 	sep()
 
-	// ── Totals ──
-	if (inv.show_inclusive_tax_in_print) {
-		line(row("Total Excl. Tax", _num(inv.net_total)))
-	} else {
-		line(row("Total", _num(inv.net_total || inv.total)))
+	// ── Totals ── Subtotal, Diskon Item, Diskon Faktur (rounding folded in)
+	line(row("Subtotal", _num(t.subtotal)))
+	if (t.itemDiscount > 0) line(row("Diskon Item", `-${_num(t.itemDiscount)}`))
+	for (const tax of t.taxes) line(row(tax.label, _num(tax.amount)))
+	if (t.invoiceDiscount) {
+		line(row("Diskon Faktur", `${t.invoiceDiscount > 0 ? "-" : "+"}${_num(Math.abs(t.invoiceDiscount))}`))
 	}
-	if (inv.taxes && inv.taxes.length) {
-		for (const tax of inv.taxes) {
-			if (!tax.included_in_print_rate || inv.show_inclusive_tax_in_print) {
-				const desc = tax.description || ""
-				const label = desc.includes("%") ? desc : `${desc}@${tax.rate}%`
-				line(row(label, _num(tax.tax_amount)))
-			}
-		}
-	}
-	if (inv.discount_amount > 0) line(row("Diskon", `-${_num(inv.discount_amount)}`))
-	if (inv.loyalty_amount > 0) line(row("Tukar Poin", `-${_num(inv.loyalty_amount)}`))
+	if (t.loyalty > 0) line(row("Tukar Poin", `-${_num(t.loyalty)}`))
 
 	// Grand Total (double border effect with = lines)
 	sep("=")

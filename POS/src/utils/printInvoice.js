@@ -6,6 +6,7 @@ import { getBTPrinterName, printReceiptBT } from "@/utils/bluetoothPrinter"
 import { getUSBReceiptPrinterName, printReceiptUSB, printShiftClosingUSB, getReceiptCols } from "@/utils/usbPrinter"
 import { usePOSSettingsStore } from "@/stores/posSettings"
 import { getParkingItems, isOnlyParking, printParkingSlipWindow } from "@/utils/parking"
+import { receiptTotals } from "@/utils/receiptTotals"
 
 const log = logger.create("PrintInvoice")
 
@@ -227,7 +228,9 @@ export async function printInvoiceCustom(invoiceData, printFormat = "58 PRINTER"
 		return `${v}`
 	}
 
-	const showInclusiveTax = invoiceData.flags?.show_inclusive_tax_in_print || invoiceData.show_inclusive_tax_in_print
+	// Item lines and Subtotal / Diskon Item / Diskon Faktur, same as the
+	// ESC/POS receipt (utils/receiptTotals.js).
+	const totals = receiptTotals(invoiceData)
 	const paidAmount = invoiceData.paid_amount || (invoiceData.payments || []).reduce((s, r) => s + Number(r.amount || 0), 0)
 	const rawCustomer = invoiceData.customer_name || invoiceData.customer || "Guest"
 	const trimmedCustomer = rawCustomer.split(' XSA')[0].split(' XPY')[0].split(' XS')[0].split(' - ')[0]
@@ -275,28 +278,21 @@ ${addr.address_line2 ? `<p class="tc" style="font-size:8px; font-weight:bold;">$
 <p>Pel: ${trimmedCustomer}</p>
 <hr>
 
-${(invoiceData.items || []).map((item) => {
-	const qty = item.qty !== undefined ? item.qty : (item.quantity || 0)
-	const rate = item.rate || item.price_list_rate || 0
-	const amount = item.amount !== undefined ? item.amount : qty * rate
-	const discountAmount = item.discount_amount || 0
-	const displayQty = qty % 1 === 0 ? Math.floor(qty) : qty
-	const itemName = item.item_name || item.item_code
-	return `<p>${itemName}</p>
-<p>${displayQty} x ${num(rate)}<span style="float:right;">${num(amount)}</span></p>${discountAmount > 0 ? `\n<p>  Diskon<span style="float:right;">-${num(discountAmount)}</span></p>` : ""}${item.serial_no ? `\n<p style="font-size:7px;">S/N: ${item.serial_no.replace(/\n/g, ", ")}</p>` : ""}`
+${totals.items.map((item) => {
+	const displayQty = item.qty % 1 === 0 ? Math.floor(item.qty) : item.qty
+	const priceLine = item.free
+		? `<p>${displayQty} x GRATIS<span style="float:right;">0</span></p>`
+		: `<p>${displayQty} x ${num(item.rate)}<span style="float:right;">${num(item.gross)}</span></p>${item.discount > 0 ? `\n<p>  Diskon<span style="float:right;">-${num(item.discount)}</span></p>` : ""}`
+	return `<p>${item.name}</p>
+${priceLine}${item.serial_no ? `\n<p style="font-size:7px;">S/N: ${item.serial_no.replace(/\n/g, ", ")}</p>` : ""}`
 }).join("\n")}
 
 <hr>
-${showInclusiveTax
-	? `<p>Total Excl. Tax<span style="float:right;">${num(invoiceData.net_total || invoiceData.grand_total)}</span></p>`
-	: `<p>Total<span style="float:right;">${num(invoiceData.net_total || invoiceData.total || invoiceData.grand_total)}</span></p>`}
-${(invoiceData.taxes || []).filter(row => !row.included_in_print_rate || showInclusiveTax).map(row => {
-	const desc = row.description || ""
-	const label = desc.includes('%') ? desc : `${desc}@${row.rate}%`
-	return `<p>${label}<span style="float:right;">${num(row.tax_amount)}</span></p>`
-}).join("\n")}
-${invoiceData.discount_amount ? `<p>Diskon<span style="float:right;">-${num(invoiceData.discount_amount)}</span></p>` : ""}
-${invoiceData.loyalty_amount ? `<p>Tukar Poin<span style="float:right;">-${num(invoiceData.loyalty_amount)}</span></p>` : ""}
+<p>Subtotal<span style="float:right;">${num(totals.subtotal)}</span></p>
+${totals.itemDiscount > 0 ? `<p>Diskon Item<span style="float:right;">-${num(totals.itemDiscount)}</span></p>` : ""}
+${totals.taxes.map((t) => `<p>${t.label}<span style="float:right;">${num(t.amount)}</span></p>`).join("\n")}
+${totals.invoiceDiscount ? `<p>Diskon Faktur<span style="float:right;">${totals.invoiceDiscount > 0 ? "-" : "+"}${num(Math.abs(totals.invoiceDiscount))}</span></p>` : ""}
+${totals.loyalty ? `<p>Tukar Poin<span style="float:right;">-${num(totals.loyalty)}</span></p>` : ""}
 <p style="font-size:11px; border-top:2px solid #000; border-bottom:2px solid #000; margin-top:2px; padding:3px 0;">Grand Total<span style="float:right;">${rp(invoiceData.grand_total)}</span></p>
 ${invoiceData.rounded_total ? `<p>Dibulatkan<span style="float:right;">${rp(invoiceData.rounded_total)}</span></p>` : ""}
 ${(invoiceData.payments || []).map(row => `<p>${row.mode_of_payment}<span style="float:right;">${num(row.amount)}</span></p>`).join("\n")}
