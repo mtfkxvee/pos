@@ -73,6 +73,8 @@ class CustomSalesInvoice(SalesInvoice):
 		"""
 		intended_da = self.flags.get("pos_next_discount_amount")
 
+		self._normalize_free_item_rows()
+
 		# Snapshot item rates BEFORE super().validate().
 		# ERPNext's set_pos_fields() (called inside super()) resets ignore_pricing_rule
 		# from POS Profile and re-evaluates item rules, reverting item.rate to
@@ -93,7 +95,10 @@ class CustomSalesInvoice(SalesInvoice):
 				# rate is already the net rate (price_list_rate - discount/qty), the
 				# discount gets applied twice on each validate cycle (cascading deduction).
 				# Using price_list_rate as the snapshot rate keeps the calculation stable.
-				snapshot_rate = plr if da > 0 else flt(item.rate)
+				if cint(item.get("is_free_item")):
+					snapshot_rate = 0
+				else:
+					snapshot_rate = plr if da > 0 else flt(item.rate)
 				item_snapshots[key] = {
 					"rate": snapshot_rate,
 					"price_list_rate": plr,
@@ -295,6 +300,34 @@ class CustomSalesInvoice(SalesInvoice):
 			if not self.apply_discount_on:
 				self.apply_discount_on = "Grand Total"
 			self.calculate_taxes_and_totals()
+
+	def _normalize_free_item_rows(self):
+		"""Give promo free rows ERPNext's shape: list price, rate 0, 100% off,
+		discount_amount = the list price PER UNIT.
+
+		ERPNext posts discount_amount × qty to the item's discount account. POS
+		clients sent free rows with price_list_rate 0 and the LINE total in
+		discount_amount (72 free at 6.000 → 432.000), so GL posted 432.000 × 72.
+		Clients not yet updated (offline desktop queues) keep sending that, so
+		the unit price is recovered from the line total when price_list_rate is
+		missing. Runs on every path, including submit_invoice's resumed-draft
+		branch that skips update_invoice().
+		"""
+		if not cint(self.is_pos):
+			return
+
+		for item in self.get("items", []):
+			if not cint(item.get("is_free_item")):
+				continue
+			unit_price = flt(item.price_list_rate)
+			if not unit_price:
+				qty = abs(flt(item.qty)) or 1
+				unit_price = flt(item.discount_amount) / qty
+			unit_price = flt(unit_price, item.precision("price_list_rate"))
+			item.price_list_rate = unit_price
+			item.rate = 0
+			item.discount_percentage = 100
+			item.discount_amount = unit_price
 
 	def get_gl_entries(self, warehouse_account=None):
 		"""

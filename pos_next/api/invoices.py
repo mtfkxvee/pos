@@ -928,6 +928,13 @@ def update_invoice(data):
                     except (json.JSONDecodeError, TypeError):
                         item.pricing_rules = ""
 
+            if cint(item.get("is_free_item")):
+                # Promo free row: CustomSalesInvoice.validate() gives it ERPNext's
+                # shape. It must never reach the manual-discount branch below,
+                # which would charge it at full price and fold its value into the
+                # invoice-level discount.
+                continue
+
             if not has_pricing_rule and (discount_amt_item > 0 or discount_pct > 0) and plr > 0:
                 # Manual per-item discount: accumulate into invoice-level discount_amount
                 # and restore item to full price so ERPNext's calculate_taxes_and_totals()
